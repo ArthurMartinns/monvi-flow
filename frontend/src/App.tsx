@@ -7,7 +7,7 @@ import OverviewPage from "./features/overview/OverviewPage";
 import Sidebar from "./components/Sidebar";
 import BudgetsPage from "./features/budgets/BudgetsPage";
 import SettingsPage from "./features/settings/SettingsPage";
-import { currentUser, logout } from "./lib/auth";
+import { ApiError, currentUser, logout } from "./lib/auth";
 import type { User } from "./lib/auth";
 
 function pageFromHash() {
@@ -59,23 +59,37 @@ function App() {
 
   useEffect(() => {
     const controller = new AbortController();
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     currentUser(controller.signal)
       .then((user) => {
-        if (!controller.signal.aborted) setUser(user);
+        if (!controller.signal.aborted) {
+          setUser(user);
+          setError("");
+        }
       })
       .catch((error) => {
         if (!controller.signal.aborted) {
+          const temporaryFailure =
+            error instanceof ApiError && (error.status === 0 || error.status >= 500);
           setError(
-            error instanceof Error
+            temporaryFailure
+              ? "O serviço está temporariamente indisponível. Tentaremos novamente em instantes."
+              : error instanceof Error
               ? error.message
               : "Não foi possível verificar sua sessão.",
           );
+          if (temporaryFailure) {
+            retryTimer = setTimeout(() => setAttempt((value) => value + 1), 10000);
+          }
         }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, [attempt]);
 
   return (
